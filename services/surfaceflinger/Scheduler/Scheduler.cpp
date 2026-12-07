@@ -494,6 +494,12 @@ void Scheduler::unregisterDisplay(DisplayIdVariant displayId) {
         if (mForcedPacesetterDisplayId == displayId) {
             mForcedPacesetterDisplayId.reset();
         }
+
+        // Other threads require a registered pacesetter whenever mDisplayLock is released,
+        // which happens before promotePacesetterDisplay.
+        if (mPacesetterDisplayId == displayId) {
+            mPacesetterDisplayId = selectPacesetterDisplayLocked();
+        }
     }
 
     if (selectorPtr) {
