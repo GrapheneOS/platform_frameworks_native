@@ -211,6 +211,11 @@ public:
 private:
     friend class PowerAdvisorTest;
 
+    // The signature has to match exactly, CFI checks it
+    using QtiPerfHintFn = int (*)(int handle, int hint, const char* package, int durationMs,
+                                  int type, int numArgs, int* args);
+    static QtiPerfHintFn loadQtiPerfHint();
+
     void sendDisplayUpdateImminentBoostAndCpuReset();
     void updateExpensiveRendering();
     void initSessionManager();
@@ -311,6 +316,7 @@ private:
     // from threaded methods.
     std::optional<bool> mHintSessionEnabled;
     std::optional<bool> mSupportsHintSession;
+    QtiPerfHintFn mQtiPerfHint = nullptr;
 
     std::mutex mHintSessionMutex;
     std::shared_ptr<power::PowerHintSessionWrapper> mHintSession GUARDED_BY(mHintSessionMutex) =
