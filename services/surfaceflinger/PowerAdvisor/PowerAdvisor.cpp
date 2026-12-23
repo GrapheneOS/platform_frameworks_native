@@ -18,6 +18,7 @@
 
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
+#include <dlfcn.h>
 #include <unistd.h>
 #include <cinttypes>
 #include <cstdint>
@@ -73,7 +74,23 @@ void traceExpensiveRendering(bool enabled) {
 
 static constexpr ftl::Flags<Workload> TRIGGER_LOAD_CHANGE_HINTS = Workload::EFFECTS |
         Workload::VISIBLE_REGION | Workload::DISPLAY_CHANGES | Workload::SCREENSHOT;
+
+// Wakes up the GPU and the display hardware
+constexpr int kQtiEarlyWakeupHint = 0x1098;
+constexpr int kQtiEarlyWakeupAllDisplays = 0xffff;
+constexpr int kQtiEarlyWakeupDurationMs = 32;
 } // namespace
+
+PowerAdvisor::QtiPerfHintFn PowerAdvisor::loadQtiPerfHint() {
+    // Set on devices with a Qualcomm Power HAL that doesn't support DISPLAY_UPDATE_IMMINENT
+    if (!base::GetBoolProperty("vendor.display.enable_early_wakeup", false)) {
+        return nullptr;
+    }
+    void* lib = dlopen("libqti-perfd-client_system.so", RTLD_NOW);
+    void* fn = lib ? dlsym(lib, "perf_hint_acq_rel_offload") : nullptr;
+    ALOGE_IF(!fn, "Early display wakeup is unavailable: %s", dlerror());
+    return reinterpret_cast<QtiPerfHintFn>(fn);
+}
 
 PowerAdvisor::PowerAdvisor(std::function<void()>&& sfDisableExpensiveFn,
                            std::function<int32_t(int32_t)>&& getParentIdFn,
@@ -126,6 +143,10 @@ void PowerAdvisor::init() {
 }
 
 void PowerAdvisor::onBootFinished() {
+    // This is called again when system_server restarts
+    if (!mBootFinished.load()) {
+        mQtiPerfHint = loadQtiPerfHint();
+    }
     mBootFinished.store(true);
 
     if (mSessionManagerInitThread.joinable()) {
@@ -248,6 +269,13 @@ void PowerAdvisor::notifyCpuLoadUp() {
 }
 
 void PowerAdvisor::sendDisplayUpdateImminentBoostAndCpuReset() {
+    if (mQtiPerfHint) {
+        // Doesn't wait for the perf HAL
+        mQtiPerfHint(/*handle*/ 0, kQtiEarlyWakeupHint, /*package*/ nullptr,
+                     kQtiEarlyWakeupDurationMs, kQtiEarlyWakeupAllDisplays, /*numArgs*/ 0,
+                     /*args*/ nullptr);
+    }
+
     sendHintSessionHint(hal::SessionHint::CPU_LOAD_RESET);
 
     if (!mHasDisplayUpdateImminent) {

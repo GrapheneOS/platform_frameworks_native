@@ -84,6 +84,8 @@ public:
                 ->mScreenUpdateTimer.has_value();
     }
 
+    void setQtiPerfHint(PowerAdvisor::QtiPerfHintFn fn) { mPowerAdvisor->mQtiPerfHint = fn; }
+
     void setLastScreenUpdatedTime(nsecs_t time) {
         static_cast<impl::PowerAdvisor*>(mPowerAdvisor.get())->mLastScreenUpdatedTime = time;
     }
@@ -923,6 +925,37 @@ TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_throttlesBoost) {
     mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
     testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
 
+}
+
+TEST_F(PowerAdvisorTest, qtiEarlyWakeup_sentOncePerIdlePeriod) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+    static MockFunction<int(int, int, const char*, int, int, int, int*)>* sPerfHint;
+    StrictMock<MockFunction<int(int, int, const char*, int, int, int, int*)>> perfHint;
+    sPerfHint = &perfHint;
+    const auto fn = [](int handle, int hint, const char* package, int durationMs, int type,
+                       int numArgs, int* args) {
+        return sPerfHint->Call(handle, hint, package, durationMs, type, numArgs, args);
+    };
+
+    // The hint must not depend on the Power HAL supporting the boost
+    ON_CALL(*mMockPowerHalController, setBoost).WillByDefault([] {
+        return HalResult<void>::unsupported();
+    });
+
+    // Not sent before boot is finished
+    setQtiPerfHint(fn);
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+
+    mPowerAdvisor->onBootFinished();
+    setQtiPerfHint(fn);
+
+    for (int i = 0; i < 2; i++) {
+        setLastScreenUpdatedTime(0);
+        EXPECT_CALL(perfHint, Call(0, 0x1098, nullptr, 32, 0xffff, 0, nullptr)).Times(1);
+        mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+        mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+        Mock::VerifyAndClearExpectations(&perfHint);
+    }
 }
 
 TEST_F(PowerAdvisorTest, enablePowerHintSession_DisablesSession) {
