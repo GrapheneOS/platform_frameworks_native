@@ -1263,7 +1263,9 @@ private:
     bool mDestroyed GUARDED_BY(mMutex) = false;
     bool mStarted GUARDED_BY(mMutex) = false;
     AsyncWorker mAllocWorker;
-    std::atomic<pid_t> mAllocWorkerTid{-1};
+    // Shared with the worker thread, which can outlive this object.
+    const std::shared_ptr<std::atomic<pid_t>> mAllocWorkerTid =
+            std::make_shared<std::atomic<pid_t>>(-1);
 
 public:
     BBQSurface(const sp<IGraphicBufferProducer>& igbp, bool controlledByApp,
@@ -1352,13 +1354,13 @@ public:
         std::lock_guard _lock{mMutex};
         if (!mStarted) {
             mStarted = true;
-            mAllocWorker.post([this] {
+            mAllocWorker.post([workerTid = mAllocWorkerTid] {
                 androidSetThreadName("allocateBuffers");
-                mAllocWorkerTid.store(gettid(), std::memory_order_relaxed);
+                workerTid->store(gettid(), std::memory_order_relaxed);
             });
             return std::nullopt;
         }
-        pid_t workerTid = mAllocWorkerTid.load(std::memory_order_relaxed);
+        pid_t workerTid = mAllocWorkerTid->load(std::memory_order_relaxed);
         return workerTid != -1 ? std::optional(workerTid) : std::nullopt;
     }
 
